@@ -3,6 +3,7 @@ open module de.rpgframework.shadowrun6.commlink6 {
 	exports de.rpgframework.shadowrun6.comlink.pages;
 
 	provides java.lang.System.LoggerFinder with de.rpgframework.shadowrun6.comlink.CustomLoggerFinder;
+	uses de.rpgframework.shadowrun6.chargen.jfx.theme.SR6ThemeProvider;
 
 	requires de.rpgframework.core;
 	requires de.rpgframework.eden.client;
@@ -23,6 +24,7 @@ open module de.rpgframework.shadowrun6.commlink6 {
 	requires shadowrun.common;
 	requires shadowrun.common.chargen.jfx;
 	requires java.desktop;
+	requires java.xml;
 //	requires com.gluonhq.attach.browser;
 	requires com.gluonhq.attach.util;
 //	requires com.gluonhq.attach.device;

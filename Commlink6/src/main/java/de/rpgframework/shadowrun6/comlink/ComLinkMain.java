@@ -1,5 +1,6 @@
 package de.rpgframework.shadowrun6.comlink;
 
+import de.rpgframework.genericrpg.data.LoadCustomDataStep;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.prelle.javafx.BitmapIcon;
@@ -29,26 +31,41 @@ import de.rpgframework.character.CharacterIOException;
 import de.rpgframework.character.CharacterProviderLoader;
 import de.rpgframework.core.RoleplayingSystem;
 import de.rpgframework.core.StartupStep;
+import de.rpgframework.eden.api.EdenFeatures;
+import de.rpgframework.eden.client.EntitlementManager;
 import de.rpgframework.eden.client.jfx.AccountPage;
 import de.rpgframework.eden.client.jfx.EdenClientApplication;
 import de.rpgframework.eden.client.jfx.EdenSettings;
 import de.rpgframework.eden.client.jfx.PDFPage;
 import de.rpgframework.genericrpg.export.ExportPluginRegistry;
+import de.rpgframework.jfx.HostServicesProvider;
+import de.rpgframework.jfx.customdata.CustomDataPage;
 import de.rpgframework.jfx.attach.PDFViewerConfig;
+import de.rpgframework.shadowrun.chargen.jfx.theme.ShadowrunTheme;
+import de.rpgframework.shadowrun.chargen.jfx.theme.ShadowrunThemes;
+import de.rpgframework.shadowrun.chargen.jfx.theme.ThemeSwitcher;
 import de.rpgframework.shadowrun6.Shadowrun6Character;
 import de.rpgframework.shadowrun6.Shadowrun6Core;
 import de.rpgframework.shadowrun6.Shadowrun6Tools;
 import de.rpgframework.shadowrun6.chargen.jfx.SR6CharactersOverviewPage;
+import de.rpgframework.shadowrun6.comlink.customdata.SR6CustomDataForms;
 import de.rpgframework.shadowrun6.comlink.pages.AboutPage;
 import de.rpgframework.shadowrun6.comlink.pages.LibraryPage;
 import de.rpgframework.shadowrun6.export.fvtt.SR6FoundryExportPlugin;
 import de.rpgframework.shadowrun6.export.json.SR6JSONExportPlugin;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HeaderBar;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
+import javafx.stage.StageStyle;
 
 
 public class ComLinkMain extends EdenClientApplication {
@@ -56,6 +73,9 @@ public class ComLinkMain extends EdenClientApplication {
 	public final static ResourceBundle RES = ResourceBundle.getBundle(ComLinkMain.class.getName(), ComLinkMain.class.getModule());
 
 	static PrintWriter out;
+	private Scene mainScene;
+	private ThemeSwitcher themeSwitcher;
+	private MenuItem navigCustomData;
 
 	//-------------------------------------------------------------------
     public static void main(String[] args) {
@@ -110,6 +130,9 @@ public class ComLinkMain extends EdenClientApplication {
 				System.out.println("Already initialized");
 				return;
 			}
+			if (EdenSettings.logDir == null) {
+				EdenSettings.setupDirectories("CommLink6");
+			}
 			Path logDir = EdenSettings.logDir; //home.resolve("commlink-logs");
 			System.setProperty("logdir", logDir.toAbsolutePath().toString());
 			System.out.println("ComLinkMain: Log directory = " + logDir.toAbsolutePath().toString());
@@ -138,6 +161,12 @@ public class ComLinkMain extends EdenClientApplication {
 		}
 	}
 
+	// ---
+	@Override
+	public Set<String> getSupportedEdenFeatures() {
+		return Set.of(EdenFeatures.STYLES_EXTRA);
+	}
+
 	//-------------------------------------------------------------------
 	@Override
 	protected List<StartupStep> getPreGUISteps() {
@@ -150,7 +179,7 @@ public class ComLinkMain extends EdenClientApplication {
 	@Override
 	public List<StartupStep> getPostGUISteps() {
 		List<StartupStep> merged = new ArrayList<>(super.getPostGUISteps());
-		merged.add(new LoadCustomSR6DataStep());
+		merged.add(new LoadCustomDataStep());
 		merged.add(new LoadSR6CharactersStep(this));
 		return merged;
 	}
@@ -175,6 +204,7 @@ public class ComLinkMain extends EdenClientApplication {
      */
 	@Override
     public void start(Stage stage) throws Exception {
+		HostServicesProvider.INSTANCE.init(getHostServices());
 		// Set icons
 		List<String> sizes = List.of("032", "064", "128", "192", "512");
 		List<Image> images = sizes.stream()
@@ -193,6 +223,8 @@ public class ComLinkMain extends EdenClientApplication {
     	int minHeight = Math.min( (int)Screen.getPrimary().getVisualBounds().getHeight(), 650);
 		stage.setMinWidth(minWidth);
 		stage.setMinHeight(minHeight);
+		// Own title bar with the theme switcher, see installHeaderBar()
+		stage.initStyle(StageStyle.EXTENDED);
 		try {
 			super.start(stage);
 		} catch (Exception e) {
@@ -200,20 +232,89 @@ public class ComLinkMain extends EdenClientApplication {
 			e.printStackTrace();
 		}
 		ResponsiveControlManager.setBreakpoints(1400, 1800);
-		setStyle(stage.getScene(), FlexibleApplication.DARK_STYLE);
-        stage.getScene().getStylesheets().add(de.rpgframework.jfx.Constants.class.getResource("css/rpgframework.css").toExternalForm());
-        stage.getScene().getStylesheets().add(getClass().getResource("styles.css").toExternalForm());
+		mainScene = stage.getScene();
+		mainScene.getStylesheets().add(de.rpgframework.jfx.Constants.class.getResource("css/rpgframework.css").toExternalForm());
+		mainScene.getStylesheets().add(getClass().getResource("styles.css").toExternalForm());
+		Commlink6Themes.registerDefaults();
+		applyThemeEntitlements(hasFeature(EdenFeatures.STYLES_EXTRA));
+		// Last, so that the theme stylesheet comes after everything added above
+		ShadowrunThemes.apply(mainScene, Commlink6Themes.savedOrDefault());
+		installHeaderBar(mainScene);
 
-        PDFViewerConfig.setPDFPathResolver( (id,lang) -> getPDFPathFor(RoleplayingSystem.SHADOWRUN6,id,lang));
-        PDFViewerConfig.setEnabled( super.isPDFEnabled());
+		PDFViewerConfig.setPDFPathResolver( (id,lang) -> getPDFPathFor(RoleplayingSystem.SHADOWRUN6,id,lang));
+		PDFViewerConfig.setEnabled( super.isPDFEnabled());
 
-        getAppLayout().visibleProperty().addListener( (ov,o,n) -> {
-        	logger.log(Level.INFO, "Visibility changed to "+n+"-------------------");
-            ResponsiveControlManager.initialize(getAppLayout());
-        });
+		getAppLayout().visibleProperty().addListener( (ov,o,n) -> {
+			logger.log(Level.INFO, "Visibility changed to "+n+"-------------------");
+			ResponsiveControlManager.initialize(getAppLayout());
+		});
 		logger.log(Level.INFO, "LEAVE start (thread {0})", Thread.currentThread());
 		
-    }
+	}
+
+	// ---
+	@Override
+	protected void onEntitlementsChanged(EntitlementManager entitlements) {
+		boolean extraThemes = entitlements != null && entitlements.hasFeature(EdenFeatures.STYLES_EXTRA);
+		logger.log(Level.INFO, "Eden entitlements updated: styles.extra={0}", extraThemes);
+		applyThemeEntitlements(extraThemes);
+	}
+
+	// ---
+	private void applyThemeEntitlements(boolean extraThemesUnlocked) {
+		Commlink6Themes.setExtraThemesEnabled(extraThemesUnlocked);
+		if (mainScene != null) {
+			if (extraThemesUnlocked) {
+				Commlink6Themes.savedChoice().ifPresent(saved -> {
+					ShadowrunTheme active = ShadowrunThemes.current(mainScene).orElse(null);
+					if (!saved.equals(active)) {
+						ShadowrunThemes.apply(mainScene, saved);
+					}
+				});
+			} else {
+				ShadowrunThemes.current(mainScene)
+						.filter(active -> ShadowrunThemes.byId(active.id()).isEmpty())
+						.ifPresent(unentitled -> {
+							logger.log(Level.INFO,
+									"Theme {0} requires Patreon supporter entitlement - falling back to {1}",
+									unentitled.id(), ShadowrunThemes.defaultTheme().id());
+							ShadowrunThemes.apply(mainScene, ShadowrunThemes.defaultTheme());
+						});
+			}
+		}
+		if (themeSwitcher != null) {
+			themeSwitcher.refresh();
+		}
+	}
+
+	// ---
+	/**
+	 * Puts a header bar above the existing scene content. With
+	 * StageStyle.EXTENDED it replaces the title bar of the window and hosts
+	 * the window buttons; the theme switcher sits next to them.
+	 */
+	private void installHeaderBar(Scene scene) {
+		Label title = new Label("CommLink 6");
+		title.getStyleClass().add("app-header-title");
+		HeaderBar.setAlignment(title, Pos.CENTER_LEFT);
+		HeaderBar.setMargin(title, new Insets(0, 0, 0, 12));
+
+		themeSwitcher = new ThemeSwitcher();
+		themeSwitcher.setOnThemeChanged(Commlink6Themes::saveChoice);
+		HeaderBar.setAlignment(themeSwitcher, Pos.CENTER_RIGHT);
+		HeaderBar.setMargin(themeSwitcher, new Insets(0, 8, 0, 8));
+
+		HeaderBar headerBar = new HeaderBar();
+		headerBar.getStyleClass().add("app-header-bar");
+		headerBar.setLeft(title);
+		headerBar.setRight(themeSwitcher);
+
+		Parent content = scene.getRoot();
+		BorderPane root = new BorderPane();
+		scene.setRoot(root);
+		root.setTop(headerBar);
+		root.setCenter(content);
+	}
 
 	//-------------------------------------------------------------------
 	/**
@@ -300,12 +401,15 @@ public class ComLinkMain extends EdenClientApplication {
 		navigLookup = new MenuItem(ResourceI18N.get(RES, "navig.lookup"), icoLookup);
 		navigAccount= new MenuItem(ResourceI18N.get(RES, "navig.account"), icoAccount);
 		navigAbout  = new MenuItem(ResourceI18N.get(RES, "navig.about"), icoAbout);
+		navigCustomData = new MenuItem(ResourceI18N.get(RES, "navig.customdata"), new SymbolIcon("edit"));
+		navigCustomData.setId("navig-customdata");
+		SR6CustomDataForms.register();
 		navigChars  .setId("navig-chars");
 		navigLookup .setId("navig-lookup");
 		navigAbout  .setId("navig-about");
 		navigAccount.setId("navig-account");
 
-		drawer.getItems().addAll(navigChars, navigLookup, navigAbout);
+		drawer.getItems().addAll(navigChars, navigLookup, navigCustomData, navigAccount, navigAbout);
 //		if (!Platform.isDesktop() || !PDFViewerServiceFactory.create().isPresent()) {
 //			drawer.getItems().remove(navigPDF);
 //		}
@@ -338,6 +442,8 @@ public class ComLinkMain extends EdenClientApplication {
 				SR6CharactersOverviewPage pg = new SR6CharactersOverviewPage();
 				CharacterProviderLoader.getCharacterProvider().setListener(pg);
 				return pg;
+			} else if (menuItem == navigCustomData) {
+				return new CustomDataPage(RoleplayingSystem.SHADOWRUN6);
 			} else if (menuItem == navigAccount) {
 				return new AccountPage(this, RoleplayingSystem.SHADOWRUN6);
 
